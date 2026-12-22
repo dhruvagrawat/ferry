@@ -1,5 +1,9 @@
 import MeshDemo from "@/components/MeshDemo";
 
+const APK = "https://github.com/dhruvagrawat/ferry/releases/latest/download/ferry.apk";
+const REPO = "https://github.com/dhruvagrawat/ferry";
+const APK_SHA256 = "5ecf6a97ee1b9c310e83dfa28718c69dd0ab26be1c86978cef409b4ab5e5255b";
+
 const STEPS = [
   {
     k: "01",
@@ -38,6 +42,7 @@ export default function Home() {
           <a href="#demo" className="hover:text-paper">Demo</a>
           <a href="#qr" className="hover:text-paper">Files</a>
           <a href="#security" className="hover:text-paper">Security</a>
+          <a href="#download" className="rounded-md border border-line px-3 py-1.5 text-paper hover:border-signal">Download</a>
         </nav>
       </header>
 
@@ -57,7 +62,9 @@ export default function Home() {
           <a href="#demo" className="rounded-md bg-signal px-5 py-3 text-sm font-semibold text-ink hover:brightness-110">
             Try the live mesh
           </a>
-          <span className="rounded-md border border-line px-5 py-3 font-mono text-[13px] text-mute">Android app in development</span>
+          <a href="#download" className="rounded-md border border-line px-5 py-3 text-sm font-semibold hover:border-signal">
+            Download for Android
+          </a>
         </div>
       </section>
 
@@ -127,10 +134,42 @@ export default function Home() {
         </div>
       </section>
 
+      <section id="download" className="scroll-mt-6 border-t border-line">
+        <div className="mx-auto grid max-w-6xl gap-10 px-5 py-20 md:grid-cols-2 md:px-8">
+          <div>
+            <p className="font-mono text-[12px] uppercase tracking-[0.25em] text-signal">Development build</p>
+            <h2 className="mt-4 text-3xl font-semibold tracking-tight">Get Ferry for Android</h2>
+            <p className="mt-4 leading-relaxed text-mute">
+              Ferry isn&apos;t on Google Play. Download the app straight from here; it&apos;s an early build, so expect rough edges.
+              You need two phones with Ferry to chat. iPhone support is on the way; QR file transfer is already built.
+            </p>
+            <div className="mt-8 flex flex-wrap gap-3">
+              <a href={APK} className="rounded-md bg-signal px-5 py-3 text-sm font-semibold text-ink hover:brightness-110">
+                Download APK · v0.1.0 · 97 MB
+              </a>
+              <a href={REPO} className="rounded-md border border-line px-5 py-3 text-sm font-semibold hover:border-signal">
+                Source on GitHub
+              </a>
+            </div>
+          </div>
+          <div className="rounded-xl border border-line bg-panel/80 p-6">
+            <ol className="space-y-4 text-[15px] leading-relaxed text-mute">
+              <li><span className="mr-2 font-mono text-signal">1</span>Open this page on your Android phone (8.0 or newer) and tap Download APK.</li>
+              <li><span className="mr-2 font-mono text-signal">2</span>Open the file. If Android asks, allow your browser to install unknown apps.</li>
+              <li><span className="mr-2 font-mono text-signal">3</span>Pick a name, allow Nearby devices, and you&apos;re on the mesh.</li>
+            </ol>
+            <p className="mt-6 break-all font-mono text-[11px] leading-relaxed text-mute">SHA-256 {APK_SHA256}</p>
+          </div>
+        </div>
+      </section>
+
       <footer className="border-t border-line">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-8 font-mono text-[12px] text-mute md:px-8">
           <span>Ferry · built by Dhruv Agrawat</span>
-          <a href="https://www.dhruvagrawat.com" className="hover:text-paper">dhruvagrawat.com</a>
+          <span className="flex gap-5">
+            <a href={REPO} className="hover:text-paper">GitHub</a>
+            <a href="https://www.dhruvagrawat.com" className="hover:text-paper">dhruvagrawat.com</a>
+          </span>
         </div>
       </footer>
     </main>
