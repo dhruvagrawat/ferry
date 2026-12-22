@@ -1,0 +1,10 @@
+{
+  "name": "ferry",
+  "private": true,
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "test": "npm run test -w @ferry/core",
+    "web": "npm run dev -w @ferry/web",
+    "mobile": "npm run start -w @ferry/mobile"
+  }
+}
