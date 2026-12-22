@@ -47,6 +47,12 @@
       ]
     ],
     "scheme": "ferry",
-    "backgroundColor": "#0b0f0e"
+    "backgroundColor": "#0b0f0e",
+    "extra": {
+      "eas": {
+        "projectId": "7b05d3bc-5ef6-49df-b331-7331c72873f7"
+      }
+    },
+    "owner": "dhruvagrawat"
   }
 }
