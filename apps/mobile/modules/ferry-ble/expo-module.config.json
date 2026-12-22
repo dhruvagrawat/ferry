@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android", "web"],
+  "apple": { "modules": ["FerryBleModule"] },
+  "android": { "modules": ["expo.modules.ferryble.FerryBleModule"] }
+}

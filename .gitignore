@@ -7,5 +7,5 @@ build
 .env*
 !.env.example
 .vercel
-android
-ios
+/apps/mobile/android
+/apps/mobile/ios
