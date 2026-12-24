@@ -1,7 +1,7 @@
 # Ferry upgrade plan
 
-Status: **WAITING FOR APPROVAL**. No app code has been changed yet.
-Resume at the first unchecked item once approved.
+Status: **APPROVED on 24 Dec 2026** (all 8 phases, QR contacts, MIT licence).
+Resume at the first unchecked item.
 
 ## Baseline (24 Dec 2026, Node 22)
 
@@ -109,7 +109,7 @@ Platform references: [Bluetooth permissions](https://developer.android.com/devel
 Each phase ends with tests, typecheck and build, then a commit. The packet format stays the same,
 so v0.1.0 phones remain compatible.
 
-- [ ] **1. Mesh core:** fix 4-9, 13, 14, with a failing test first for each
+- [x] **1. Mesh core:** fix 4-9, 13, 14, with a failing test first for each
 - [ ] **2. Android Bluetooth:** fix 1-3, 15, 16
 - [ ] **3. App reliability:** fix 10, 11, 17, 18, 27
 - [ ] **4. App design:** status bar, message states, short id in chat header, verified mark (19)
@@ -118,10 +118,10 @@ so v0.1.0 phones remain compatible.
 - [ ] **7. Tooling:** CI, lint, test runner upgrade, version alignment, README (24, 28)
 - [ ] **8. Final check:** before/after screenshots and a two-phone test checklist
 
-## Needs the owner's decision
+## Owner's decisions
 
-- [ ] A. Longer safety number (20)? Old and new versions would show different numbers.
-- [ ] B. QR contact adding, like Briar? New feature, no format change.
-- [ ] C. Forward secrecy (Noise)? New protocol version. Recommended as a separate project.
-- [ ] D. Saving chat history on the phone? Changes the "memory only" promise. Not recommended now.
-- [ ] E. Which licence should the repo use?
+- A. Longer safety number (20): not approved, left unchanged
+- B. QR contact adding: **approved**, built in phases 1 and 4
+- C. Forward secrecy (Noise): separate project
+- D. Saving chat history: not in this round
+- E. Licence: **MIT**, added in phase 7

@@ -110,6 +110,17 @@ export function announcePayload(me: Identity): Uint8Array {
   return concat(me.signPublic, me.dhPublic, utf8.encode(me.nickname));
 }
 
+export function announcePacket(me: Identity, timestamp: number): Packet {
+  return sign(me, {
+    type: PacketType.Announce,
+    ttl: MAX_TTL,
+    id: newPacketId(),
+    recipient: BROADCAST,
+    timestamp,
+    payload: announcePayload(me),
+  });
+}
+
 export function parseAnnounce(p: Packet): PublicIdentity | null {
   if (p.type !== PacketType.Announce || p.payload.length < 64) return null;
   const signPublic = p.payload.slice(0, 32);
@@ -128,6 +139,18 @@ export function parseAnnounce(p: Packet): PublicIdentity | null {
 function directKey(mySecret: Uint8Array, theirPublic: Uint8Array, id: Uint8Array): Uint8Array {
   const shared = x25519.getSharedSecret(mySecret, theirPublic);
   return hkdf(sha256, shared, id, utf8.encode("ferry/direct/v1"), 32);
+}
+
+const PROBE_SECRET = new Uint8Array(32).fill(1);
+
+/** False for the few degenerate X25519 keys that can't agree a secret with anyone. */
+export function hasUsableKey(who: PublicIdentity): boolean {
+  try {
+    x25519.getSharedSecret(PROBE_SECRET, who.dhPublic);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function seal(me: Identity, them: PublicIdentity, id: Uint8Array, plaintext: Uint8Array): Uint8Array {
