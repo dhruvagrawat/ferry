@@ -110,7 +110,7 @@ Each phase ends with tests, typecheck and build, then a commit. The packet forma
 so v0.1.0 phones remain compatible.
 
 - [x] **1. Mesh core:** fix 4-9, 13, 14, with a failing test first for each
-- [ ] **2. Android Bluetooth:** fix 1-3, 15, 16
+- [x] **2. Android Bluetooth:** fix 1-3, 15, 16
 - [ ] **3. App reliability:** fix 10, 11, 17, 18, 27
 - [ ] **4. App design:** status bar, message states, short id in chat header, verified mark (19)
 - [ ] **5. Website demo:** fix 12, 21, 26, automatic first message, hop path

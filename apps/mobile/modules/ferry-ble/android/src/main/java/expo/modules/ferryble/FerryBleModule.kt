@@ -19,8 +19,14 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelUuid
 import android.util.Base64
 import expo.modules.kotlin.modules.Module
@@ -49,21 +55,35 @@ class FerryBleModule : Module() {
     val TX: UUID = UUID.fromString("6e4f5a10-3b1d-4c0e-9f7a-2a9d1f3c8b03")
     val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     const val WANT_MTU = 247
+    const val DEFAULT_MTU = 23
+    /** Frames waiting on one link before we refuse more. */
+    const val MAX_QUEUE = 4000
+    const val RETRY_MS = 40L
+    /** About two seconds of a stack that refuses every write: give up on the link. */
+    const val MAX_RETRIES = 50
   }
 
   private class Link(val id: String, val device: BluetoothDevice, val gatt: BluetoothGatt?) {
-    @Volatile var mtu = 23
+    @Volatile var mtu = DEFAULT_MTU
     @Volatile var busy = false
     @Volatile var ready = false
+    var retries = 0
     val queue = ConcurrentLinkedQueue<ByteArray>()
   }
 
   private val links = ConcurrentHashMap<String, Link>()
   private val connecting = ConcurrentHashMap.newKeySet<String>()
+  /** MTUs of phones connected to us. Negotiated before they subscribe, so before their Link exists. */
+  private val serverMtus = ConcurrentHashMap<String, Int>()
+  private val handler = Handler(Looper.getMainLooper())
   private var server: BluetoothGattServer? = null
   private var txChar: BluetoothGattCharacteristic? = null
   private var myTag: ByteArray = ByteArray(4)
-  private var running = false
+  /** The app wants the mesh on. The radio may still be off. */
+  private var wanted = false
+  /** The radio is up: advertising, scanning and serving. */
+  @Volatile private var running = false
+  private var watching = false
 
   private val context: Context
     get() = appContext.reactContext ?: throw IllegalStateException("No React context")
@@ -80,8 +100,8 @@ class FerryBleModule : Module() {
     Events("onLink", "onLinkLost", "onData", "onState")
 
     Function("isSupported") {
-      val a = adapter
-      a != null && a.bluetoothLeAdvertiser != null
+      // Don't ask for the advertiser here: it is null whenever Bluetooth is merely off.
+      adapter != null && context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)
     }
 
     Function("isEnabled") { adapter?.isEnabled == true }
@@ -96,6 +116,7 @@ class FerryBleModule : Module() {
     /** Queue one frame (base64) on a link. Returns false if the link is gone. */
     Function("send") { linkId: String, base64: String ->
       val link = links[linkId] ?: return@Function false
+      if (link.queue.size >= MAX_QUEUE) return@Function false
       link.queue.add(Base64.decode(base64, Base64.NO_WRAP))
       pump(link)
       true
@@ -111,31 +132,73 @@ class FerryBleModule : Module() {
   /* ── Lifecycle ─────────────────────────────────────────────────────────── */
 
   private fun start(tagHex: String) {
-    val a = adapter
-    if (a == null || !a.isEnabled) {
-      state("off", "Bluetooth is off or unavailable")
-      return
-    }
-    if (running) return
     myTag = hexToBytes(tagHex.padEnd(8, '0').take(8))
-    running = true
-    openServer()
-    advertise()
-    scan()
-    state("running", null)
+    wanted = true
+    watchBluetooth()
+    if (adapter?.isEnabled == true) radioUp() else state("off", null)
   }
 
   private fun stop() {
-    if (!running) return
+    if (!wanted) return
+    wanted = false
+    if (watching) try { context.unregisterReceiver(bluetoothReceiver) } catch (_: Exception) {}
+    watching = false
+    radioDown()
+    state("stopped", null)
+  }
+
+  /** Follow Bluetooth being switched off and on while the mesh is wanted. */
+  private fun watchBluetooth() {
+    if (watching) return
+    context.registerReceiver(bluetoothReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
+    watching = true
+  }
+
+  private val bluetoothReceiver = object : BroadcastReceiver() {
+    override fun onReceive(c: Context?, intent: Intent?) {
+      if (!wanted) return
+      when (intent?.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+        BluetoothAdapter.STATE_ON -> radioUp()
+        BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> if (running) {
+          radioDown()
+          state("off", null)
+        }
+      }
+    }
+  }
+
+  private fun radioUp() {
+    if (running) return
+    // A phone that can't advertise is invisible to others, so it takes the lowest tag
+    // and always makes the connection itself.
+    val canAdvertise = adapter?.bluetoothLeAdvertiser != null
+    if (!canAdvertise) myTag = ByteArray(4)
+    running = true
+    try {
+      openServer()
+      if (canAdvertise) advertise()
+      scan()
+      state("running", null)
+    } catch (e: SecurityException) {
+      radioDown()
+      state("error", "Bluetooth permission is missing")
+    }
+  }
+
+  private fun radioDown() {
     running = false
+    handler.removeCallbacksAndMessages(null)
     try { adapter?.bluetoothLeScanner?.stopScan(scanCallback) } catch (_: Exception) {}
     try { adapter?.bluetoothLeAdvertiser?.stopAdvertising(advertiseCallback) } catch (_: Exception) {}
-    for (l in links.values) try { l.gatt?.close() } catch (_: Exception) {}
-    links.clear()
+    for (l in links.values) {
+      try { l.gatt?.close() } catch (_: Exception) {}
+      drop(l.id)
+    }
     connecting.clear()
+    serverMtus.clear()
     try { server?.close() } catch (_: Exception) {}
     server = null
-    state("stopped", null)
+    txChar = null
   }
 
   /* ── GATT server: phones that connect to us ────────────────────────────── */
@@ -165,11 +228,16 @@ class FerryBleModule : Module() {
 
   private val serverCallback = object : BluetoothGattServerCallback() {
     override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
-      if (newState == BluetoothProfile.STATE_DISCONNECTED) drop("s:${device.address}")
+      if (newState != BluetoothProfile.STATE_DISCONNECTED) return
+      serverMtus.remove(device.address)
+      drop("s:${device.address}")
     }
 
     override fun onMtuChanged(device: BluetoothDevice, mtu: Int) {
-      links["s:${device.address}"]?.mtu = mtu
+      serverMtus[device.address] = mtu
+      val link = links["s:${device.address}"] ?: return
+      link.mtu = mtu
+      if (link.ready) linkUp(link) // tell the app to resize its frames
     }
 
     override fun onDescriptorWriteRequest(
@@ -181,6 +249,7 @@ class FerryBleModule : Module() {
       val id = "s:${device.address}"
       if (value.contentEquals(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
         val link = links.getOrPut(id) { Link(id, device, null) }
+        serverMtus[device.address]?.let { link.mtu = it }
         link.ready = true
         linkUp(link)
       } else {
@@ -204,7 +273,7 @@ class FerryBleModule : Module() {
   /* ── Advertising and scanning ──────────────────────────────────────────── */
 
   private fun advertise() {
-    val adv = adapter?.bluetoothLeAdvertiser ?: return state("error", "This phone can't advertise over BLE")
+    val adv = adapter?.bluetoothLeAdvertiser ?: return
     val settings = AdvertiseSettings.Builder()
       .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
       .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
@@ -237,7 +306,8 @@ class FerryBleModule : Module() {
       val address = result.device.address
       val id = "c:$address"
       if (links.containsKey(id) || !connecting.add(address)) return
-      result.device.connectGatt(context, false, clientCallback(id), BluetoothDevice.TRANSPORT_LE)
+      val gatt = result.device.connectGatt(context, false, clientCallback(id), BluetoothDevice.TRANSPORT_LE)
+      if (gatt == null) connecting.remove(address)
     }
 
     override fun onScanFailed(errorCode: Int) = state("error", "Scanning failed ($errorCode)")
@@ -247,7 +317,7 @@ class FerryBleModule : Module() {
 
   private fun clientCallback(id: String) = object : BluetoothGattCallback() {
     override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-      if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+      if (running && newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
         links[id] = Link(id, gatt.device, gatt)
         if (!gatt.requestMtu(WANT_MTU)) gatt.discoverServices()
       } else {
@@ -258,18 +328,18 @@ class FerryBleModule : Module() {
     }
 
     override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
-      links[id]?.mtu = mtu
+      if (status == BluetoothGatt.GATT_SUCCESS) links[id]?.mtu = mtu
       gatt.discoverServices()
     }
 
     override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
       val tx = gatt.getService(SERVICE)?.getCharacteristic(TX)
-      if (status != BluetoothGatt.GATT_SUCCESS || tx == null) {
+      val cccd = tx?.getDescriptor(CCCD)
+      if (status != BluetoothGatt.GATT_SUCCESS || tx == null || cccd == null) {
         gatt.disconnect()
         return
       }
       gatt.setCharacteristicNotification(tx, true)
-      val cccd = tx.getDescriptor(CCCD) ?: return
       if (Build.VERSION.SDK_INT >= 33) {
         gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
       } else {
@@ -309,15 +379,26 @@ class FerryBleModule : Module() {
   private fun pump(link: Link) {
     synchronized(link) {
       if (link.busy || !link.ready) return
-      val frame = link.queue.poll() ?: return
-      if (frame.size > link.mtu - 3) {
-        // Frames are sized from the reported MTU; drop anything that can't fit.
-        return pump(link)
-      }
+      // Frames are sized from the reported MTU; drop anything that can't fit.
+      while (link.queue.peek().let { it != null && it.size > link.mtu - 3 }) link.queue.poll()
+      val frame = link.queue.peek() ?: return
       link.busy = true
-      val ok = if (link.gatt != null) clientWrite(link.gatt, frame) else serverNotify(link.device, frame)
-      if (!ok) link.busy = false
+      if (if (link.gatt != null) clientWrite(link.gatt, frame) else serverNotify(link.device, frame)) {
+        link.queue.poll()
+        link.retries = 0
+        return
+      }
+      // The stack is busy. Losing one frame loses the whole packet, so keep it and try again.
+      if (++link.retries > MAX_RETRIES) return hangUp(link)
+      handler.postDelayed({
+        synchronized(link) { link.busy = false }
+        pump(link)
+      }, RETRY_MS)
     }
+  }
+
+  private fun hangUp(link: Link) {
+    if (link.gatt != null) link.gatt.disconnect() else server?.cancelConnection(link.device)
   }
 
   private fun clientWrite(gatt: BluetoothGatt, frame: ByteArray): Boolean {
