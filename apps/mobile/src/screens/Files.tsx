@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
-import { CameraView, useCameraPermissions } from "expo-camera";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 import { File, Paths } from "expo-file-system";
+import { useKeepAwake } from "expo-keep-awake";
 import * as Sharing from "expo-sharing";
 import QRCode from "react-native-qrcode-svg";
 import { FountainDecoder, FountainEncoder, type DecodeProgress } from "@ferry/core";
+import { Scanner } from "../ui/Scanner";
 import { Button, C, Label, mono } from "../ui/theme";
 
-const MAX_BYTES = 256 * 1024; // QR streams suit small files: ~650 frames at most
+const MAX_BYTES = 256 * 1024; // QR streams suit small files: about 880 frames at most
 const FRAME_MS = 140;
 
 type Mode = "menu" | "send" | "receive";
@@ -18,8 +19,13 @@ function Sender({ onDone }: { onDone: () => void }) {
   const [info, setInfo] = useState<{ name: string; size: number; k: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const enc = useRef<FountainEncoder | null>(null);
+  const picked = useRef(false);
+  const size = Math.min(300, useWindowDimensions().width - 76); // fits narrow phones
+  useKeepAwake();
 
   useEffect(() => {
+    if (picked.current) return; // ask for a file once per visit, whatever re-renders
+    picked.current = true;
     (async () => {
       const res = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true, multiple: false });
       if (res.canceled) return onDone();
@@ -31,7 +37,7 @@ function Sender({ onDone }: { onDone: () => void }) {
       }
       enc.current = new FountainEncoder({ name: asset.name, data: new Uint8Array(data) }, 300);
       setInfo({ name: asset.name, size: data.length, k: enc.current.k });
-    })().catch((e) => setError(String(e)));
+    })().catch((e) => setError(e instanceof Error ? e.message : "That file couldn't be read."));
   }, [onDone]);
 
   useEffect(() => {
@@ -49,12 +55,12 @@ function Sender({ onDone }: { onDone: () => void }) {
     );
   return (
     <View style={s.center}>
-      <View style={s.qr}>{frame ? <QRCode value={frame} size={300} ecl="L" backgroundColor="#ffffff" /> : <View style={{ width: 300, height: 300 }} />}</View>
+      <View style={s.qr}>{frame ? <QRCode value={frame} size={size} ecl="L" backgroundColor="#ffffff" /> : <View style={{ width: size, height: size }} />}</View>
       {info && (
         <>
           <Text style={[s.title, { marginTop: 22 }]}>{info.name}</Text>
           <Text style={s.body}>
-            {(info.size / 1024).toFixed(1)} KB · about {info.k} frames. Keep this screen bright and let the other phone point its camera at it. Missed frames don&apos;t matter.
+            {(info.size / 1024).toFixed(1)} KB · at least {Math.ceil((info.k * FRAME_MS) / 1000)} seconds. Turn the brightness up and let the other phone point its camera at it. Missed frames don&apos;t matter.
           </Text>
         </>
       )}
@@ -64,33 +70,28 @@ function Sender({ onDone }: { onDone: () => void }) {
 }
 
 function Receiver({ onDone }: { onDone: () => void }) {
-  const [permission, requestPermission] = useCameraPermissions();
+  useKeepAwake();
   const dec = useRef(new FountainDecoder());
   const [p, setP] = useState<DecodeProgress>({ received: 0, solved: 0, total: 0, done: false });
   const [saved, setSaved] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState(false);
 
   useEffect(() => {
     if (!p.done || !p.file || saved) return;
     const safe = p.file.name.replace(/[^\w.\- ]+/g, "_").slice(0, 120) || "received";
     const out = new File(Paths.cache, `ferry-${Date.now()}-${safe}`);
-    out.write(p.file.data).then(() => setSaved(out.uri));
-  }, [p, saved]);
-
-  if (!permission) return <View style={s.center} />;
-  if (!permission.granted)
-    return (
-      <View style={s.center}>
-        <Text style={s.body}>Ferry needs the camera to read QR codes. Nothing is recorded or sent anywhere.</Text>
-        <Button title="Allow camera" onPress={requestPermission} style={{ marginTop: 20, alignSelf: "stretch" }} />
-        <Button title="Back" tone="ghost" onPress={onDone} style={{ marginTop: 10, alignSelf: "stretch" }} />
-      </View>
+    (async () => out.write(p.file!.data))().then(
+      () => setSaved(out.uri),
+      () => setSaveError(true),
     );
+  }, [p, saved]);
 
   if (p.done)
     return (
       <View style={s.center}>
         <Text style={[s.title, { color: p.file ? C.signal : C.danger }]}>{p.file ? "Received and verified" : "Transfer failed"}</Text>
         <Text style={s.body}>{p.file ? `${p.file.name} · ${(p.file.data.length / 1024).toFixed(1)} KB · checksum matched after ${p.received} frames` : p.error}</Text>
+        {saveError && <Text style={[s.body, { color: C.danger }]}>It couldn&apos;t be saved. This phone may be out of space.</Text>}
         {saved && <Button title="Open or share" onPress={() => Sharing.shareAsync(saved)} style={{ marginTop: 20, alignSelf: "stretch" }} />}
         <Button title="Done" tone="ghost" onPress={onDone} style={{ marginTop: 10, alignSelf: "stretch" }} />
       </View>
@@ -98,27 +99,20 @@ function Receiver({ onDone }: { onDone: () => void }) {
 
   const pct = p.total ? Math.round((p.solved / p.total) * 100) : 0;
   return (
-    <View style={{ flex: 1 }}>
-      <CameraView
-        style={{ flex: 1 }}
-        barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-        onBarcodeScanned={({ data }) => setP(dec.current.push(data))}
-      />
-      <View style={s.progressBox}>
-        <Label>{p.total ? `${pct}% · ${p.received} frames` : "Point at the sender's screen"}</Label>
-        <View style={s.bar}>
-          <View style={[s.fill, { width: `${pct}%` }]} />
-        </View>
-        <Button title="Cancel" tone="ghost" onPress={onDone} style={{ marginTop: 12 }} />
+    <Scanner onScan={(data) => setP(dec.current.push(data))} onCancel={onDone}>
+      <Label>{p.total ? `${pct}% · ${p.received} frames` : "Point at the sender's screen"}</Label>
+      <View style={s.bar}>
+        <View style={[s.fill, { width: `${pct}%` }]} />
       </View>
-    </View>
+    </Scanner>
   );
 }
 
 export function Files() {
   const [mode, setMode] = useState<Mode>("menu");
-  if (mode === "send") return <Sender onDone={() => setMode("menu")} />;
-  if (mode === "receive") return <Receiver onDone={() => setMode("menu")} />;
+  const done = useCallback(() => setMode("menu"), []);
+  if (mode === "send") return <Sender onDone={done} />;
+  if (mode === "receive") return <Receiver onDone={done} />;
   return (
     <View style={{ flex: 1, padding: 20, gap: 14 }}>
       <Text style={[s.title, { fontSize: 22 }]}>Air-gapped files</Text>
@@ -137,7 +131,6 @@ const s = StyleSheet.create({
   qr: { padding: 14, backgroundColor: "#fff", borderRadius: 16 },
   title: { color: C.paper, fontSize: 18, fontWeight: "700", textAlign: "center" },
   body: { color: C.mute, lineHeight: 21, textAlign: "center", marginTop: 8 },
-  progressBox: { padding: 16, backgroundColor: C.ink, borderTopWidth: 1, borderColor: C.line },
   bar: { height: 6, borderRadius: 3, backgroundColor: C.line, marginTop: 10, overflow: "hidden" },
   fill: { height: 6, backgroundColor: C.signal },
 });
