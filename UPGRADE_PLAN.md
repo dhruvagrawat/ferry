@@ -1,7 +1,7 @@
 # Ferry upgrade plan
 
 Status: **APPROVED on 24 Dec 2026** (all 8 phases, QR contacts, MIT licence).
-Resume at the first unchecked item.
+All phases are built. What's left needs real phones: see `docs/two-phone-test.md`.
 
 ## Baseline (24 Dec 2026, Node 22)
 
@@ -116,7 +116,22 @@ so v0.1.0 phones remain compatible.
 - [x] **5. Website demo:** fix 12, 21, 26, automatic first message, hop path
 - [x] **6. Website design:** QR demo, spacing, headers, icons, share image (22, 23, 25, 29)
 - [x] **7. Tooling:** CI, lint, test runner upgrade, version alignment, README (24, 28)
-- [ ] **8. Final check:** before/after screenshots and a two-phone test checklist
+- [x] **8. Final check:** before/after screenshots and a two-phone test checklist
+
+## Results (25 Dec 2026)
+
+| Check | Before | After |
+|---|---|---|
+| Core tests | 14 | 32 |
+| Lint, typecheck, tests, web build from a clean clone | no lint | all pass |
+| Android release build (ARM64) | not tried | succeeds, Bluetooth permissions confirmed in the APK |
+| QR scans needed when 40% of frames are missed | 2.9x to 5x the ideal | 1.3x to 1.4x |
+| Demo phones that respond to the right tap | 1 of 8 | 8 of 8 |
+| Demo redraws while off screen | about 4,600 in 10 s | 0 in 5 s |
+| npm audit | 11 (2 critical) | 8 (0 critical) |
+
+The remaining audit items are inside Expo and react-native-svg and need upstream fixes.
+App screens were tested in a browser with a simulated radio. **Real Bluetooth is still untested.**
 
 ## Owner's decisions
 
