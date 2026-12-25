@@ -18,7 +18,6 @@ export const VERSION = 1;
 export const MAX_TTL = 7;
 export const ID_LENGTH = 16;
 const SIG_LENGTH = 64;
-const HEADER_LENGTH = 3 + ID_LENGTH + PEER_ID_LENGTH * 2 + 8 + 2;
 export const BROADCAST = new Uint8Array(PEER_ID_LENGTH);
 
 export enum PacketType {

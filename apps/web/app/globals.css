@@ -4,7 +4,7 @@
   --color-ink: #0b0f0e;
   --color-panel: #121816;
   --color-line: #22302b;
-  --color-mute: #7f918a;
+  --color-mute: #93a59e;
   --color-paper: #e9efe9;
   --color-signal: #5cf2a8;
   --color-amber: #f2c45c;
@@ -16,6 +16,7 @@
 html {
   background: var(--color-ink);
   color: var(--color-paper);
+  scroll-behavior: smooth;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -32,17 +33,38 @@ html {
   mask-image: radial-gradient(ellipse at 50% 30%, black 30%, transparent 75%);
 }
 
-@keyframes blink {
-  50% {
-    opacity: 0.25;
+:focus-visible {
+  outline: 2px solid var(--color-signal);
+  outline-offset: 3px;
+}
+
+.packet {
+  animation: hop linear both;
+}
+@keyframes hop {
+  from {
+    transform: translate(var(--x0), var(--y0));
+  }
+  to {
+    transform: translate(var(--x1), var(--y1));
   }
 }
-.blink {
-  animation: blink 1.6s steps(2) infinite;
+
+.halo {
+  paint-order: stroke;
+  stroke: var(--color-panel);
+  stroke-width: 1px;
+}
+.phone:hover .dot {
+  stroke-width: 0.8;
+}
+.phone:focus-visible .dot {
+  stroke: var(--color-amber);
+  stroke-width: 1.1;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .blink {
-    animation: none;
+  html {
+    scroll-behavior: auto;
   }
 }

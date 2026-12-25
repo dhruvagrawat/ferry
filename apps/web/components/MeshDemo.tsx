@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { MeshNode, createIdentity, type MeshEvent } from "@ferry/core";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { MeshNode, PacketType, createIdentity, decode, toHex, type MeshEvent } from "@ferry/core";
+import { useOnScreen, useReducedMotion } from "@/lib/hooks";
 
 /** Phones placed on a 100×60 board; two are linked when within RANGE of each other. */
 const PHONES = [
@@ -16,11 +17,23 @@ const PHONES = [
 ];
 const RANGE = 23;
 const HOP_MS = 520;
+const HELLO_MS = 9000;
+/** Big enough that every demo packet travels as a single frame. */
+const MTU = 1024;
+const FRAME_HEADER = 7;
 
-type Flight = { from: number; to: number; start: number; kind: "announce" | "data" };
-type LogLine = { t: number; text: string; tone: "ok" | "mute" | "warn" };
+type Flight = { key: number; from: number; to: number; kind: "hello" | "message" | "receipt" };
+type LogLine = { key: number; text: string; tone: "ok" | "mute" | "warn" };
 
-const dist = (a: (typeof PHONES)[number], b: (typeof PHONES)[number]) => Math.hypot(a.x - b.x, a.y - b.y);
+const name = (i: number) => PHONES[i]!.name;
+const edge = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);
+const ends = (key: string) => key.split("-").map(Number) as [number, number];
+
+const LINKS = PHONES.flatMap((a, i) =>
+  PHONES.flatMap((b, j) => (j > i && Math.hypot(a.x - b.x, a.y - b.y) <= RANGE ? [edge(i, j)] : [])),
+);
+
+const COLOR = { hello: "var(--color-mute)", message: "var(--color-signal)", receipt: "var(--color-amber)" };
 
 export default function MeshDemo() {
   const [online, setOnline] = useState<boolean[]>(() => PHONES.map(() => true));
@@ -28,142 +41,216 @@ export default function MeshDemo() {
   const [to, setTo] = useState(PHONES.length - 1);
   const [text, setText] = useState("Meet at the north gate, 6pm");
   const [log, setLog] = useState<LogLine[]>([]);
-  const [, setTick] = useState(0);
-  const flights = useRef<Flight[]>([]);
+  const [flights, setFlights] = useState<Flight[]>([]);
+  const [route, setRoute] = useState<number[]>([]);
+  const [lit, setLit] = useState<number | null>(null);
+
+  const board = useRef<HTMLDivElement>(null);
+  const visible = useOnScreen(board);
+  const still = useReducedMotion();
+
+  const nodes = useRef<MeshNode[]>([]);
   const linked = useRef(new Set<string>());
-  const timers = useRef<number[]>([]);
-  const glow = useRef<Map<number, number>>(new Map());
+  const timers = useRef(new Set<number>());
+  const nextKey = useRef(0);
+  /** For each packet: which phone first handed it to whom. Gives the real route it took. */
+  const cameFrom = useRef(new Map<string, Map<number, number>>());
+  const greeted = useRef(false);
 
-  const push = (text: string, tone: LogLine["tone"] = "mute") =>
-    setLog((l) => [{ t: Date.now(), text, tone }, ...l].slice(0, 40));
-
-  // One MeshNode per phone, running the real Ferry protocol.
-  const nodes = useMemo(() => {
-    return PHONES.map((p, i) => {
-      const node: MeshNode = new MeshNode(createIdentity(p.name), {
-        onEvent: (e: MeshEvent) => {
-          if (e.type === "message" && !e.message.mine) {
-            glow.current.set(i, performance.now());
-            push(`${p.name} decrypted a message from ${e.message.from.nickname}: “${e.message.text}”`, "ok");
-          }
-          if (e.type === "delivered") push(`${p.name} got a signed delivery receipt`, "ok");
-        },
-      });
-      return node;
-    });
+  const later = useCallback((ms: number, run: () => void) => {
+    const t = window.setTimeout(() => {
+      timers.current.delete(t);
+      run();
+    }, ms);
+    timers.current.add(t);
   }, []);
 
-  // Keep links in sync with who is online and in range.
+  const say = useCallback((line: string, tone: LogLine["tone"] = "mute") => {
+    setLog((l) => [{ key: nextKey.current++, text: line, tone }, ...l].slice(0, 40));
+  }, []);
+
+  const routeTo = (id: string, dest: number) => {
+    const hops = cameFrom.current.get(id);
+    const path = [dest];
+    for (let at = hops?.get(dest); at !== undefined && !path.includes(at); at = hops?.get(at)) path.unshift(at);
+    return path;
+  };
+
+  const onEvent = useCallback(
+    (i: number, e: MeshEvent) => {
+      if (e.type === "message") {
+        const path = routeTo(e.message.id, i);
+        setRoute(path);
+        setLit(i);
+        later(2400, () => setLit((v) => (v === i ? null : v)));
+        say(`${name(i)} decrypted “${e.message.text}” from ${e.message.from.nickname}`, "ok");
+        say(`Route: ${path.map(name).join(" → ")} (${path.length - 1} hop${path.length === 2 ? "" : "s"})`);
+      }
+      if (e.type === "delivered") say(`${name(i)} got a signed delivery receipt`, "ok");
+    },
+    [later, say],
+  );
+
+  // One MeshNode per phone, running the real Ferry protocol. Created once the demo is first seen.
+  const wake = useCallback(() => {
+    if (nodes.current.length === 0)
+      nodes.current = PHONES.map((p, i) => new MeshNode(createIdentity(p.name), { onEvent: (e) => onEvent(i, e) }));
+    return nodes.current;
+  }, [onEvent]);
+
+  // Keep links in sync with who is online.
   useEffect(() => {
-    const want = new Set<string>();
-    for (let i = 0; i < PHONES.length; i++)
-      for (let j = i + 1; j < PHONES.length; j++)
-        if (online[i] && online[j] && dist(PHONES[i]!, PHONES[j]!) <= RANGE) want.add(`${i}-${j}`);
+    if (!visible && nodes.current.length === 0) return;
+    const ns = wake();
+    const want = new Set(LINKS.filter((key) => ends(key).every((i) => online[i])));
 
     for (const key of [...linked.current]) {
       if (want.has(key)) continue;
-      const [i, j] = key.split("-").map(Number) as [number, number];
-      nodes[i]!.removeLink(`L${j}`);
-      nodes[j]!.removeLink(`L${i}`);
+      const [i, j] = ends(key);
       linked.current.delete(key);
+      ns[i]!.removeLink(`L${j}`);
+      ns[j]!.removeLink(`L${i}`);
     }
+
+    const wire = (a: number, b: number) => ({
+      id: `L${b}`,
+      mtu: MTU,
+      send: (frame: Uint8Array) => {
+        const p = decode(frame.slice(FRAME_HEADER));
+        const id = toHex(p.id);
+        const flight: Flight = {
+          key: nextKey.current++,
+          from: a,
+          to: b,
+          kind: p.type === PacketType.Announce ? "hello" : p.type === PacketType.Ack ? "receipt" : "message",
+        };
+        setFlights((f) => [...f, flight]);
+        later(HOP_MS, () => {
+          setFlights((f) => f.filter((x) => x !== flight));
+          if (!linked.current.has(edge(a, b))) return; // walked away mid-flight
+          if (p.type === PacketType.Direct) {
+            const hops = cameFrom.current.get(id) ?? new Map<number, number>();
+            if (!hops.has(b)) hops.set(b, a);
+            cameFrom.current.set(id, hops);
+            if (cameFrom.current.size > 50) cameFrom.current.delete(cameFrom.current.keys().next().value!);
+          }
+          ns[b]!.receive(`L${a}`, frame);
+        });
+      },
+    });
     for (const key of want) {
       if (linked.current.has(key)) continue;
-      const [i, j] = key.split("-").map(Number) as [number, number];
+      const [i, j] = ends(key);
       linked.current.add(key);
-      const wire = (a: number, b: number) => ({
-        id: `L${b}`,
-        mtu: 512,
-        send: (frame: Uint8Array) => {
-          const kind = frame.length > 200 && frame.length < 230 ? "announce" : "data";
-          flights.current.push({ from: a, to: b, start: performance.now(), kind });
-          const t = window.setTimeout(() => {
-            if (linked.current.has(a < b ? `${a}-${b}` : `${b}-${a}`)) nodes[b]!.receive(`L${a}`, frame);
-          }, HOP_MS);
-          timers.current.push(t);
-        },
-      });
-      nodes[i]!.addLink(wire(i, j));
-      nodes[j]!.addLink(wire(j, i));
+      ns[i]!.addLink(wire(i, j));
+      ns[j]!.addLink(wire(j, i));
     }
-  }, [online, nodes]);
+  }, [online, visible, wake, later]);
+
+  const send = useCallback(
+    (a: number, b: number, body: string) => {
+      setRoute([]);
+      const ns = wake();
+      ns[a]!.sendDirect(ns[b]!.peerId, body);
+      say(
+        online[a]
+          ? `${name(a)} encrypted a message only ${name(b)} can read`
+          : `${name(a)} is out of range. The message waits on ${name(a)}'s phone until someone is near.`,
+        online[a] ? "mute" : "warn",
+      );
+    },
+    [online, say, wake],
+  );
+
+  // Show the relay working as soon as the demo is seen, instead of an empty log.
+  useEffect(() => {
+    if (!visible || greeted.current) return;
+    greeted.current = true;
+    send(0, PHONES.length - 1, "Meet at the north gate, 6pm");
+  }, [visible, send]);
+
+  // Phones say hello now and then, but only while someone is watching.
+  useEffect(() => {
+    if (!visible) return;
+    const t = window.setInterval(() => nodes.current.forEach((n, i) => online[i] && n.announce()), HELLO_MS);
+    return () => clearInterval(t);
+  }, [visible, online]);
 
   useEffect(() => {
-    let raf = 0;
-    const loop = () => {
-      const now = performance.now();
-      flights.current = flights.current.filter((f) => now - f.start < HOP_MS);
-      setTick((t) => (t + 1) % 1_000_000);
-      raf = requestAnimationFrame(loop);
-    };
-    raf = requestAnimationFrame(loop);
-    const ann = window.setInterval(() => nodes.forEach((n, i) => online[i] && n.announce()), 9000);
-    return () => {
-      cancelAnimationFrame(raf);
-      clearInterval(ann);
-    };
-  }, [nodes, online]);
-
-  useEffect(() => () => timers.current.forEach(clearTimeout), []);
-
-  const send = () => {
-    if (from === to || !text.trim()) return;
-    if (!online[from]) return push(`${PHONES[from]!.name} is out of range of everyone.`, "warn");
-    nodes[from]!.sendDirect(nodes[to]!.peerId, text.trim());
-    push(`${PHONES[from]!.name} encrypted a message only ${PHONES[to]!.name} can read and handed it to nearby phones`);
-  };
+    const pending = timers.current;
+    return () => pending.forEach((t) => clearTimeout(t));
+  }, []);
 
   const toggle = (i: number) => {
     setOnline((o) => o.map((v, k) => (k === i ? !v : v)));
-    push(online[i] ? `${PHONES[i]!.name} walked out of range` : `${PHONES[i]!.name} is back in range`, "warn");
+    setRoute([]);
+    say(online[i] ? `${name(i)} walked out of range` : `${name(i)} is back in range`, "warn");
   };
 
-  const now = performance.now();
+  const onRoute = new Set(route.slice(1).map((b, k) => edge(route[k]!, b)));
+  const blocked = from === to ? "Pick two different people." : !text.trim() ? "Write a message first." : null;
 
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
-      <div className="rounded-xl border border-line bg-panel/80 p-3">
-        <svg viewBox="0 0 100 62" className="w-full select-none" role="img" aria-label="Simulated mesh of eight phones">
-          {[...linked.current].map((key) => {
-            const [i, j] = key.split("-").map(Number) as [number, number];
-            const a = PHONES[i]!;
-            const b = PHONES[j]!;
-            return <line key={key} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="var(--color-line)" strokeWidth={0.5} />;
-          })}
-          {flights.current.map((f, k) => {
-            const a = PHONES[f.from]!;
-            const b = PHONES[f.to]!;
-            const p = Math.min(1, (now - f.start) / HOP_MS);
+      <div ref={board} className="rounded-xl border border-line bg-panel/80 p-3">
+        <svg viewBox="0 0 100 60" className="w-full select-none" role="group" aria-label="Map of eight simulated phones">
+          <g fill="var(--color-signal)" pointerEvents="none">
+            {PHONES.map((p, i) => online[i] && <circle key={p.name} cx={p.x} cy={p.y} r={RANGE / 2} opacity={0.05} />)}
+          </g>
+          {LINKS.filter((key) => ends(key).every((i) => online[i])).map((key) => {
+            const [a, b] = ends(key).map((i) => PHONES[i]!) as [(typeof PHONES)[number], (typeof PHONES)[number]];
+            const hot = onRoute.has(key);
             return (
-              <circle
-                key={k}
-                cx={a.x + (b.x - a.x) * p}
-                cy={a.y + (b.y - a.y) * p}
-                r={f.kind === "announce" ? 0.55 : 0.9}
-                fill={f.kind === "announce" ? "var(--color-mute)" : "var(--color-signal)"}
-              />
+              <line key={key} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={hot ? "var(--color-signal)" : "#3a4d46"} strokeWidth={hot ? 0.8 : 0.45} />
             );
           })}
+          {!still &&
+            flights.map((f) => {
+              const a = PHONES[f.from]!;
+              const b = PHONES[f.to]!;
+              return (
+                <circle
+                  key={f.key}
+                  className="packet"
+                  r={f.kind === "hello" ? 0.55 : 1}
+                  fill={COLOR[f.kind]}
+                  style={{ "--x0": `${a.x}px`, "--y0": `${a.y}px`, "--x1": `${b.x}px`, "--y1": `${b.y}px`, animationDuration: `${HOP_MS}ms` } as React.CSSProperties}
+                />
+              );
+            })}
           {PHONES.map((p, i) => {
-            const lit = now - (glow.current.get(i) ?? -1e9) < 1600;
             const role = i === from ? "from" : i === to ? "to" : null;
             return (
-              <g key={p.name} onClick={() => toggle(i)} className="cursor-pointer">
-                <circle cx={p.x} cy={p.y} r={RANGE} fill="var(--color-signal)" opacity={online[i] ? 0.025 : 0} />
+              <g
+                key={p.name}
+                role="button"
+                tabIndex={0}
+                aria-pressed={online[i]}
+                aria-label={`${p.name}, ${online[i] ? "in range" : "out of range"}`}
+                onClick={() => toggle(i)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" && e.key !== " ") return;
+                  e.preventDefault();
+                  toggle(i);
+                }}
+                className="phone cursor-pointer outline-none"
+              >
+                <circle cx={p.x} cy={p.y + 1} r={7} fill="transparent" />
                 <circle
+                  className="dot"
                   cx={p.x}
                   cy={p.y}
                   r={2.6}
-                  fill={online[i] ? (lit ? "var(--color-signal)" : "var(--color-ink)") : "transparent"}
+                  fill={online[i] && lit === i ? "var(--color-signal)" : "var(--color-ink)"}
                   stroke={online[i] ? (role ? "var(--color-signal)" : "var(--color-paper)") : "var(--color-mute)"}
                   strokeDasharray={online[i] ? undefined : "1 1"}
                   strokeWidth={role ? 0.7 : 0.35}
                 />
-                <text x={p.x} y={p.y + 6.2} textAnchor="middle" fontSize={2.6} fill={online[i] ? "var(--color-paper)" : "var(--color-mute)"} className="font-mono">
+                <text x={p.x} y={p.y + 6.8} textAnchor="middle" fill={online[i] ? "var(--color-paper)" : "var(--color-mute)"} className="halo font-mono text-[3.6px] md:text-[2.4px]">
                   {p.name}
                 </text>
                 {role && (
-                  <text x={p.x} y={p.y - 4.3} textAnchor="middle" fontSize={1.9} fill="var(--color-signal)" className="font-mono uppercase">
+                  <text x={p.x} y={p.y - 4.4} textAnchor="middle" fill="var(--color-signal)" className="halo font-mono text-[3.4px] md:text-[2px]">
                     {role}
                   </text>
                 )}
@@ -171,21 +258,37 @@ export default function MeshDemo() {
             );
           })}
         </svg>
-        <p className="px-1 pt-2 font-mono text-[11px] text-mute">
-          Tap a phone to move it out of range. Green dots are encrypted packets; grey are hellos.
-        </p>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 px-1 pt-2 text-[13px] text-mute">
+          <span className="text-paper">Tap a phone to move it out of range.</span>
+          {!still &&
+            ([["message", "Message"], ["receipt", "Receipt"], ["hello", "Hello"]] as const).map(([kind, label]) => (
+              <span key={kind} className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full" style={{ background: COLOR[kind] }} />
+                {label}
+              </span>
+            ))}
+        </div>
       </div>
 
       <div className="flex flex-col gap-3">
-        <div className="rounded-xl border border-line bg-panel/80 p-4">
+        <form
+          className="rounded-xl border border-line bg-panel/80 p-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!blocked) send(from, to, text.trim());
+          }}
+        >
           <div className="grid grid-cols-2 gap-2">
             {(["From", "To"] as const).map((label) => (
-              <label key={label} className="font-mono text-[11px] uppercase tracking-wider text-mute">
+              <label key={label} className="text-[13px] text-mute">
                 {label}
                 <select
                   value={label === "From" ? from : to}
-                  onChange={(e) => (label === "From" ? setFrom : setTo)(Number(e.target.value))}
-                  className="mt-1 w-full rounded-md border border-line bg-ink px-2 py-1.5 font-sans text-sm normal-case tracking-normal text-paper"
+                  onChange={(e) => {
+                    (label === "From" ? setFrom : setTo)(Number(e.target.value));
+                    setRoute([]);
+                  }}
+                  className="mt-1 h-11 w-full rounded-md border border-line bg-ink px-2 text-base text-paper md:text-sm"
                 >
                   {PHONES.map((p, i) => (
                     <option key={p.name} value={i}>
@@ -196,29 +299,38 @@ export default function MeshDemo() {
               </label>
             ))}
           </div>
-          <input
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && send()}
-            maxLength={120}
-            className="mt-3 w-full rounded-md border border-line bg-ink px-3 py-2 text-sm text-paper outline-none focus:border-signal"
-            aria-label="Message"
-          />
+          <label className="mt-3 block text-[13px] text-mute">
+            Message
+            <input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              maxLength={120}
+              className="mt-1 h-11 w-full rounded-md border border-line bg-ink px-3 text-base text-paper md:text-sm"
+            />
+          </label>
           <button
-            onClick={send}
-            className="mt-3 w-full rounded-md bg-signal px-3 py-2 text-sm font-semibold text-ink transition hover:brightness-110 active:scale-[0.99]"
+            disabled={!!blocked}
+            className="mt-3 h-11 w-full rounded-md bg-signal px-3 text-sm font-semibold text-ink transition hover:brightness-110 disabled:opacity-50"
           >
             Send private message
           </button>
-        </div>
-        <ol className="h-56 overflow-y-auto rounded-xl border border-line bg-panel/80 p-3 font-mono text-[11.5px] leading-relaxed lg:h-auto lg:flex-1">
-          {log.length === 0 && <li className="text-mute">Events appear here.</li>}
+          {blocked && <p className="mt-2 text-[13px] text-amber">{blocked}</p>}
+        </form>
+        <div className="relative h-52 lg:h-auto lg:min-h-40 lg:flex-1">
+        <ol
+          aria-label="What just happened, newest first"
+          aria-live="polite"
+          tabIndex={0}
+          className="absolute inset-0 space-y-1.5 overflow-y-auto rounded-xl border border-line bg-panel/80 p-4 text-[13px] leading-snug"
+        >
+          {log.length === 0 && <li className="text-mute">Starting eight phones…</li>}
           {log.map((l) => (
-            <li key={l.t + l.text} className={l.tone === "ok" ? "text-signal" : l.tone === "warn" ? "text-amber" : "text-mute"}>
+            <li key={l.key} className={l.tone === "ok" ? "text-signal" : l.tone === "warn" ? "text-amber" : "text-mute"}>
               {l.text}
             </li>
           ))}
         </ol>
+        </div>
       </div>
     </div>
   );

@@ -113,9 +113,9 @@ so v0.1.0 phones remain compatible.
 - [x] **2. Android Bluetooth:** fix 1-3, 15, 16
 - [x] **3. App reliability:** fix 10, 11, 17, 18, 27
 - [x] **4. App design:** status bar, message states, short id in chat header, verified mark (19)
-- [ ] **5. Website demo:** fix 12, 21, 26, automatic first message, hop path
-- [ ] **6. Website design:** QR demo, spacing, headers, icons, share image (22, 23, 25, 29)
-- [ ] **7. Tooling:** CI, lint, test runner upgrade, version alignment, README (24, 28)
+- [x] **5. Website demo:** fix 12, 21, 26, automatic first message, hop path
+- [x] **6. Website design:** QR demo, spacing, headers, icons, share image (22, 23, 25, 29)
+- [x] **7. Tooling:** CI, lint, test runner upgrade, version alignment, README (24, 28)
 - [ ] **8. Final check:** before/after screenshots and a two-phone test checklist
 
 ## Owner's decisions
