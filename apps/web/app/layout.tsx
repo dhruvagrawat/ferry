@@ -1,19 +1,20 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { SITE } from "@/lib/site";
 import "./globals.css";
 
 const sans = Geist({ subsets: ["latin"], variable: "--font-geist" });
 const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://ferry.dhruvagrawat.com"),
+  metadataBase: new URL(SITE),
   title: "Ferry: messages and files with no internet",
   description:
     "Ferry is an offline, end-to-end encrypted mesh messenger. Phones relay each other's messages over Bluetooth, and files move between devices as a stream of QR codes. No servers, no accounts, no signal needed.",
   openGraph: {
     title: "Ferry: messages and files with no internet",
     description: "Offline, encrypted mesh messaging over Bluetooth, and air-gapped file transfer by QR.",
-    url: "https://ferry.dhruvagrawat.com",
+    url: SITE,
     siteName: "Ferry",
     type: "website",
   },

@@ -7,11 +7,21 @@
   ],
   "scripts": {
     "test": "npm run test -w @ferry/core",
+    "lint": "eslint .",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build -w @ferry/web",
     "web": "npm run dev -w @ferry/web",
     "mobile": "npm run start -w @ferry/mobile"
   },
   "overrides": {
     "react": "19.3.0",
     "react-dom": "19.3.0"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "typescript-eslint": "^8.77.0"
   }
 }

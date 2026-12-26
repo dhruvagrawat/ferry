@@ -1,4 +1,4 @@
-import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { shortId } from "@ferry/core";
 import { resetIdentity, start, stop } from "../lib/ferry";
 import { Button, C, Label, mono, useFerry } from "../ui/theme";
@@ -8,15 +8,17 @@ const STATUS: Record<string, string> = {
   starting: "Starting…",
   running: "Mesh is on",
   unsupported: "This phone can't run the Bluetooth mesh (it needs BLE advertising). QR files still work.",
-  "bluetooth-off": "Bluetooth is off. Turn it on to join the mesh.",
-  denied: "Ferry needs the Nearby devices permission to find other phones.",
+  "bluetooth-off": "Bluetooth is off. The mesh starts by itself when you turn it on.",
+  denied:
+    Platform.OS === "android" && Number(Platform.Version) < 31
+      ? "Android only allows Bluetooth scanning with the Location permission. Ferry never reads your location."
+      : "Ferry needs the Nearby devices permission to find other phones.",
   error: "Bluetooth error",
 };
 
 export function Me() {
   const st = useFerry();
   if (!st.me) return null;
-  const on = st.status === "running" || st.status === "starting";
   return (
     <ScrollView contentContainerStyle={{ padding: 20, gap: 18 }}>
       <Text style={s.title}>{st.me.nickname}</Text>
@@ -32,19 +34,19 @@ export function Me() {
         <Text style={s.body}>
           {st.links} phone{st.links === 1 ? "" : "s"} in direct range · {st.peers.length} heard through the mesh
         </Text>
-        <Button title={on ? "Turn mesh off" : "Turn mesh on"} tone={on ? "ghost" : "signal"} onPress={() => (on ? stop() : start())} style={{ marginTop: 12 }} />
+        <Button title={st.on ? "Turn mesh off" : "Turn mesh on"} tone={st.on ? "ghost" : "signal"} disabled={st.status === "unsupported"} onPress={() => (st.on ? stop() : start())} style={{ marginTop: 12 }} />
       </View>
       <View style={s.card}>
         <Label>Privacy</Label>
         <Text style={s.body}>
-          Private messages are end-to-end encrypted and signed. Relays can see that a message passed through, and short ids, but not the content. History lives only in memory and is gone when you close the app.
+          Private messages are end-to-end encrypted and signed. Relays can see that a message passed through, and short ids, but not the content. Messages live only in memory and are gone when you close the app. Your keys and the contacts you scan are saved encrypted on this phone.
         </Text>
       </View>
       <Button
         title="Reset identity"
         tone="danger"
         onPress={() =>
-          Alert.alert("Reset identity?", "This deletes your keys. People who knew you will see a new id.", [
+          Alert.alert("Reset identity?", "This deletes your keys and contacts. People who knew you will see a new id.", [
             { text: "Cancel", style: "cancel" },
             { text: "Reset", style: "destructive", onPress: () => resetIdentity() },
           ])

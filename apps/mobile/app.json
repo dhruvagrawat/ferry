@@ -2,7 +2,7 @@
   "expo": {
     "name": "Ferry",
     "slug": "ferry",
-    "version": "1.0.0",
+    "version": "0.2.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -20,10 +20,6 @@
       "predictiveBackGestureEnabled": false,
       "package": "com.dhruvagrawat.ferry",
       "permissions": [
-        "android.permission.BLUETOOTH_SCAN",
-        "android.permission.BLUETOOTH_ADVERTISE",
-        "android.permission.BLUETOOTH_CONNECT",
-        "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.CAMERA"
       ],
       "blockedPermissions": [

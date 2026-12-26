@@ -14,6 +14,13 @@ import { Reader, Writer, concat, equal, fromBase64, toBase64, utf8 } from "./byt
  */
 export const QR_PREFIX = "FERRY1:";
 export const DEFAULT_BLOCK = 400;
+/** Largest transfer a receiver will accept, so a bogus code can't make it allocate gigabytes. */
+export const MAX_TRANSFER_BYTES = 4 * 1024 * 1024;
+const MAX_BLOCKS = 20_000;
+/** Name length byte plus SHA-256: every real transfer is at least this long. */
+const MIN_PAYLOAD = 33;
+/** Consecutive frames from another transfer before we assume the sender restarted. */
+const SWITCH_AFTER = 5;
 
 function prng(seed: number) {
   let s = seed >>> 0 || 0x9e3779b9;
@@ -25,6 +32,20 @@ function prng(seed: number) {
     s >>>= 0;
     return s / 2 ** 32;
   };
+}
+
+/**
+ * One-to-one 32-bit mix. `prng` starts out almost identical for small neighbouring seeds,
+ * which made consecutive frames combine the same few blocks and cost 2-5x more scans.
+ * Only the sender picks seeds, so receivers of any version benefit.
+ */
+function scramble(n: number): number {
+  let x = Math.imul(n, 0x9e3779b1) >>> 0;
+  x ^= x >>> 16;
+  x = Math.imul(x, 0x85ebca6b);
+  x ^= x >>> 13;
+  x = Math.imul(x, 0xc2b2ae35);
+  return (x ^ (x >>> 16)) >>> 0;
 }
 
 /** Robust soliton distribution as a cumulative table (index = degree - 1). */
@@ -55,6 +76,18 @@ function xorInto(target: Uint8Array, src: Uint8Array) {
   for (let i = 0; i < target.length; i++) target[i]! ^= src[i]!;
 }
 
+/** Cuts a name to `max` bytes of UTF-8 without splitting a character. */
+function nameBytes(name: string, max: number): Uint8Array {
+  let out = "";
+  let size = 0;
+  for (const ch of name) {
+    size += utf8.encode(ch).length;
+    if (size > max) break;
+    out += ch;
+  }
+  return utf8.encode(out);
+}
+
 export interface OutgoingFile {
   name: string;
   data: Uint8Array;
@@ -69,7 +102,7 @@ export class FountainEncoder {
   private next = 0;
 
   constructor(file: OutgoingFile, private blockSize = DEFAULT_BLOCK, transfer = (Math.random() * 2 ** 32) >>> 0) {
-    const name = utf8.encode(file.name).slice(0, 200);
+    const name = nameBytes(file.name, 200);
     const payload = concat(new Uint8Array([name.length]), name, sha256(file.data), file.data);
     this.total = payload.length;
     this.k = Math.max(1, Math.ceil(payload.length / blockSize));
@@ -89,9 +122,12 @@ export class FountainEncoder {
     return QR_PREFIX + toBase64(concat(head, block));
   }
 
-  /** Next frame in the endless stream. */
+  /** Next frame in the endless stream: the plain blocks once, then well-spread combinations. */
   nextFrame(): string {
-    return this.frame(this.next++);
+    const n = this.next++;
+    if (n < this.k) return this.frame(n);
+    const seed = scramble(n);
+    return this.frame(seed < this.k ? seed + this.k : seed);
   }
 }
 
@@ -125,35 +161,35 @@ export class FountainDecoder {
   private equations: Equation[] = [];
   private seeds = new Set<number>();
   private result: DecodeProgress | null = null;
+  private strays = { transfer: -1, count: 0 };
 
   /** Feed one scanned QR string. Returns progress; `done` with `file` once complete and verified. */
   push(text: string): DecodeProgress {
     if (this.result?.done) return this.result;
     if (!text.startsWith(QR_PREFIX)) return this.progress();
-    let r: Reader;
-    let bytes: Uint8Array;
+    let transfer: number, total: number, blockSize: number, seed: number, data: Uint8Array;
     try {
-      bytes = fromBase64(text.slice(QR_PREFIX.length));
-      r = new Reader(bytes);
+      const r = new Reader(fromBase64(text.slice(QR_PREFIX.length)));
+      transfer = r.u32();
+      total = r.u32();
+      blockSize = r.u16();
+      seed = r.u32();
+      data = r.bytes(r.remaining);
     } catch {
-      return this.progress();
+      return this.progress(); // damaged code
     }
-    const transfer = r.u32();
-    const total = r.u32();
-    const blockSize = r.u16();
-    const seed = r.u32();
-    const data = r.bytes(r.remaining);
-    if (data.length !== blockSize || blockSize === 0) return this.progress();
+    if (blockSize === 0 || data.length !== blockSize) return this.progress();
+    if (total < MIN_PAYLOAD || total > MAX_TRANSFER_BYTES || total / blockSize > MAX_BLOCKS) return this.progress();
 
-    if (this.transfer === null) {
-      this.transfer = transfer;
-      this.total = total;
-      this.blockSize = blockSize;
-      this.k = Math.max(1, Math.ceil(total / blockSize));
-      this.cdf = robustSoliton(this.k);
-      this.solved = new Array(this.k).fill(undefined);
-    } else if (transfer !== this.transfer) {
-      return this.progress(); // frame from a different transfer
+    if (this.transfer === null) this.begin(transfer, total, blockSize);
+    else if (transfer !== this.transfer) {
+      // A one-off stray is ignored; a steady run means the sender started again.
+      this.strays = { transfer, count: this.strays.transfer === transfer ? this.strays.count + 1 : 1 };
+      if (this.strays.count < SWITCH_AFTER) return this.progress();
+      this.begin(transfer, total, blockSize);
+    } else {
+      this.strays.count = 0;
+      if (total !== this.total || blockSize !== this.blockSize) return this.progress();
     }
     if (this.seeds.has(seed)) return this.progress();
     this.seeds.add(seed);
@@ -161,6 +197,24 @@ export class FountainDecoder {
     this.add({ blocks: new Set(blocksFor(seed, this.k, this.cdf)), data: Uint8Array.from(data) });
     if (this.solvedCount === this.k) this.result = this.finish();
     return this.result ?? this.progress();
+  }
+
+  /** Which source blocks have been recovered so far, for progress displays. */
+  blocks(): boolean[] {
+    return Array.from(this.solved, (b) => b !== undefined);
+  }
+
+  private begin(transfer: number, total: number, blockSize: number) {
+    this.transfer = transfer;
+    this.total = total;
+    this.blockSize = blockSize;
+    this.k = Math.max(1, Math.ceil(total / blockSize));
+    this.cdf = robustSoliton(this.k);
+    this.solved = new Array(this.k).fill(undefined);
+    this.solvedCount = 0;
+    this.equations = [];
+    this.seeds.clear();
+    this.strays.count = 0;
   }
 
   private add(eq: Equation) {

@@ -21,16 +21,19 @@ export function useFerry(): FerryState {
   return s;
 }
 
-export function Button({ title, tone = "signal", style, ...rest }: PressableProps & { title: string; tone?: "signal" | "ghost" | "danger" }) {
+export function Button({ title, tone = "signal", style, disabled, ...rest }: PressableProps & { title: string; tone?: "signal" | "ghost" | "danger" }) {
   return (
     <Pressable
       accessibilityRole="button"
+      disabled={disabled}
+      accessibilityState={{ disabled: !!disabled }}
       style={({ pressed }) => [
         s.btn,
         tone === "signal" && { backgroundColor: C.signal },
         tone === "ghost" && { borderColor: C.line, borderWidth: 1 },
         tone === "danger" && { borderColor: C.danger, borderWidth: 1 },
         pressed && { opacity: 0.8 },
+        disabled && { opacity: 0.4 },
         typeof style === "function" ? undefined : style,
       ]}
       {...rest}
@@ -48,6 +51,10 @@ export function Label({ children }: { children: string }) {
   return <Text style={s.label}>{children.toUpperCase()}</Text>;
 }
 
+export function Verified() {
+  return <Text style={{ color: C.signal, fontSize: 13, fontWeight: "700" }}>✓ Verified</Text>;
+}
+
 export function Empty({ title, body }: { title: string; body: string }) {
   return (
     <View style={{ padding: 28, alignItems: "center" }}>
@@ -58,7 +65,7 @@ export function Empty({ title, body }: { title: string; body: string }) {
 }
 
 const s = StyleSheet.create({
-  btn: { borderRadius: 10, paddingVertical: 13, paddingHorizontal: 18, alignItems: "center" },
+  btn: { borderRadius: 10, minHeight: 44, justifyContent: "center", paddingVertical: 13, paddingHorizontal: 18, alignItems: "center" },
   btnText: { fontWeight: "700", fontSize: 15 },
   field: {
     borderWidth: 1,

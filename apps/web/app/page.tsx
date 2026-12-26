@@ -1,177 +1,201 @@
+import { PacketType, MAX_TTL, createIdentity, encode, newPacketId, publicOf, seal, sign, toHex, utf8 } from "@ferry/core";
 import MeshDemo from "@/components/MeshDemo";
+import QrDemo from "@/components/QrDemo";
+import { RELEASE, REPO } from "@/lib/site";
 
-const APK = "https://github.com/dhruvagrawat/ferry/releases/latest/download/ferry.apk";
-const REPO = "https://github.com/dhruvagrawat/ferry";
-const APK_SHA256 = "5ecf6a97ee1b9c310e83dfa28718c69dd0ab26be1c86978cef409b4ab5e5255b";
+const MESSAGE = "Meet at the north gate, 6pm";
 
-const STEPS = [
-  {
-    k: "01",
-    title: "Every phone is a relay",
-    body: "Ferry talks to phones within Bluetooth range. Each one passes your message on, up to seven hops, so it can cross a stadium, a campus or a blacked-out neighbourhood without a single tower.",
-  },
-  {
-    k: "02",
-    title: "Only the recipient can read it",
-    body: "Private messages are encrypted on your phone with XChaCha20-Poly1305 and a key only you and the recipient can derive. Relays carry ciphertext they cannot open, and every packet is signed so nobody can pretend to be you.",
-  },
-  {
-    k: "03",
-    title: "Nobody in range? It waits",
-    body: "Phones hold messages for people who are out of range and hand them over when they come back. You get a signed receipt when it lands.",
-  },
-];
+/** A real Ferry packet, sealed with throwaway keys when the site is built. */
+function sealedExample() {
+  const [asha, hana] = [createIdentity("Asha"), createIdentity("Hana")];
+  const id = newPacketId();
+  const p = sign(asha, {
+    type: PacketType.Direct,
+    ttl: MAX_TTL,
+    id,
+    recipient: hana.peerId,
+    timestamp: Date.now(),
+    payload: seal(asha, publicOf(hana), id, utf8.encode(MESSAGE)),
+  });
+  return { from: toHex(p.sender), to: toHex(p.recipient), payload: toHex(p.payload), bytes: encode(p).length };
+}
 
 const FACTS = [
   ["Servers", "None"],
-  ["Accounts", "None: your identity is a key pair made on the phone"],
-  ["Range", "~10–60 m per hop, up to 7 hops"],
+  ["Accounts", "None. Your identity is a key pair made on the phone"],
+  ["Range", "Up to 7 hops. Each hop is often tens of metres, less through walls"],
   ["Signatures", "Ed25519 on every packet"],
-  ["Encryption", "X25519 + HKDF-SHA256 + XChaCha20-Poly1305"],
-  ["Files", "Fountain-coded QR stream, SHA-256 verified"],
+  ["Encryption", "X25519, HKDF-SHA256 and XChaCha20-Poly1305"],
+  ["Files", "QR stream with a fountain code, SHA-256 verified"],
 ];
 
+const wrap = "mx-auto max-w-6xl px-5 md:px-8";
+const h2 = "text-balance text-3xl font-semibold leading-tight tracking-tight md:text-4xl";
+const primary = "inline-flex min-h-12 items-center rounded-md bg-signal px-5 text-sm font-semibold text-ink hover:brightness-110";
+const secondary = "inline-flex min-h-12 items-center rounded-md border border-line px-5 text-sm font-semibold hover:border-signal";
+const navLink = "inline-flex min-h-11 items-center hover:text-paper";
+
 export default function Home() {
+  const packet = sealedExample();
   return (
-    <main className="relative overflow-hidden">
+    <>
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-10 focus:rounded-md focus:bg-signal focus:px-4 focus:py-3 focus:text-ink">
+        Skip to content
+      </a>
       <div className="grid-bg pointer-events-none absolute inset-x-0 top-0 h-[720px]" aria-hidden />
 
-      <header className="relative mx-auto flex max-w-6xl items-center justify-between px-5 py-5 md:px-8">
+      <header className={`relative flex items-center justify-between py-4 ${wrap}`}>
         <span className="font-mono text-sm tracking-[0.3em]">FERRY</span>
-        <nav className="flex items-center gap-5 font-mono text-[12px] text-mute">
-          <a href="#demo" className="hover:text-paper">Demo</a>
-          <a href="#qr" className="hover:text-paper">Files</a>
-          <a href="#security" className="hover:text-paper">Security</a>
-          <a href="#download" className="rounded-md border border-line px-3 py-1.5 text-paper hover:border-signal">Download</a>
+        <nav className="flex items-center gap-4 text-sm text-mute sm:gap-6" aria-label="Main">
+          <a href="#demo" className={`${navLink} max-sm:hidden`}>Demo</a>
+          <a href="#qr" className={navLink}>Files</a>
+          <a href="#security" className={navLink}>Security</a>
+          <a href="#download" className="inline-flex min-h-11 items-center rounded-md border border-line px-4 text-paper hover:border-signal">Download</a>
         </nav>
       </header>
 
-      <section className="relative mx-auto max-w-6xl px-5 pb-16 pt-14 md:px-8 md:pt-24">
-        <p className="font-mono text-[12px] uppercase tracking-[0.25em] text-signal">
-          <span className="blink mr-2 inline-block h-2 w-2 rounded-full bg-signal align-middle" />
-          No signal required
-        </p>
-        <h1 className="mt-6 max-w-4xl text-[clamp(2.6rem,7vw,5.6rem)] font-semibold leading-[0.95] tracking-[-0.04em]">
-          Messages that find their way when the internet doesn&apos;t.
-        </h1>
-        <p className="mt-7 max-w-2xl text-lg leading-relaxed text-mute">
-          Ferry is an offline, end-to-end encrypted messenger. Nearby phones carry each other&apos;s messages over Bluetooth, hop by hop.
-          Files move between devices as a stream of QR codes. No servers, no accounts, no SIM.
-        </p>
-        <div className="mt-9 flex flex-wrap gap-3">
-          <a href="#demo" className="rounded-md bg-signal px-5 py-3 text-sm font-semibold text-ink hover:brightness-110">
-            Try the live mesh
-          </a>
-          <a href="#download" className="rounded-md border border-line px-5 py-3 text-sm font-semibold hover:border-signal">
-            Download for Android
-          </a>
-        </div>
-      </section>
-
-      <section id="demo" className="relative mx-auto max-w-6xl scroll-mt-6 px-5 pb-24 md:px-8">
-        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-          <h2 className="text-2xl font-semibold tracking-tight">Watch a message cross the mesh</h2>
-          <p className="max-w-md text-sm text-mute">
-            Eight simulated phones running Ferry&apos;s real protocol in your browser: real keys, real encryption, real relaying.
+      <main id="main" className="relative">
+        <section className={`pb-14 pt-12 md:pt-20 ${wrap}`}>
+          <h1 className="max-w-4xl text-balance text-[clamp(2.6rem,7vw,5.4rem)] font-semibold leading-[0.97] tracking-[-0.04em]">
+            Messages that find their way when the internet doesn&rsquo;t.
+          </h1>
+          <p className="mt-6 max-w-2xl text-pretty text-lg leading-relaxed text-mute">
+            Ferry is an offline, end-to-end encrypted messenger. Nearby phones carry each other&rsquo;s messages over Bluetooth, hop by hop.
+            Files cross between screens as a stream of QR codes. No servers, no accounts, no SIM.
           </p>
-        </div>
-        <MeshDemo />
-      </section>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <a href="#download" className={primary}>Download for Android</a>
+            <a href="#demo" className={secondary}>See it work</a>
+          </div>
+        </section>
 
-      <section className="border-t border-line">
-        <div className="mx-auto grid max-w-6xl gap-px px-5 py-20 md:grid-cols-3 md:px-8">
-          {STEPS.map((s) => (
-            <div key={s.k} className="p-1 md:pr-8">
-              <span className="font-mono text-[12px] text-signal">{s.k}</span>
-              <h3 className="mt-3 text-xl font-semibold tracking-tight">{s.title}</h3>
-              <p className="mt-3 leading-relaxed text-mute">{s.body}</p>
+        <section id="demo" className={`scroll-mt-6 pb-20 ${wrap}`}>
+          <div className="mb-6 grid items-end gap-3 md:grid-cols-2">
+            <h2 className={h2}>Watch a message cross the mesh</h2>
+            <p className="max-w-md text-[15px] leading-relaxed text-mute md:justify-self-end">
+              Eight simulated phones running Ferry&rsquo;s real protocol in your browser. Move Femi away to force a detour, or Eli to cut the mesh in two, then send again.
+            </p>
+          </div>
+          <MeshDemo />
+        </section>
+
+        <section className="border-t border-line bg-panel/50">
+          <div className={`grid gap-12 py-20 lg:grid-cols-[5fr_7fr] ${wrap}`}>
+            <div>
+              <h2 className={h2}>Strangers carry it. Only your friend can read it.</h2>
+              <p className="mt-5 leading-relaxed text-mute">
+                Your phone seals each private message with a key only you and the recipient can work out. Every phone in between passes on
+                bytes it can&rsquo;t open, and each packet is signed, so altered or forged ones are thrown away.
+              </p>
+              <h3 className="mt-8 text-lg font-semibold">Nobody in range? It waits.</h3>
+              <p className="mt-2 leading-relaxed text-mute">
+                Phones hold a message for people who have wandered off and hand it over when they return. You get a signed receipt when it lands.
+              </p>
             </div>
-          ))}
-        </div>
-      </section>
-
-      <section id="qr" className="scroll-mt-6 border-t border-line">
-        <div className="mx-auto grid max-w-6xl gap-10 px-5 py-20 md:grid-cols-2 md:px-8">
-          <div>
-            <p className="font-mono text-[12px] uppercase tracking-[0.25em] text-amber">Air-gapped files</p>
-            <h2 className="mt-4 text-3xl font-semibold tracking-tight">Send a file with nothing but a screen and a camera.</h2>
-          </div>
-          <div className="space-y-4 leading-relaxed text-mute">
-            <p>
-              One phone shows a looping stream of QR codes; the other points its camera at it. Ferry uses a fountain code, so the
-              receiver can rebuild the file from almost any frames it happens to catch. A blurry or missed frame never means starting over.
-            </p>
-            <p>
-              No Wi-Fi, no Bluetooth pairing, no cable, and nothing for a network to intercept. The file is checked against a SHA-256 hash
-              before it is saved.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <section id="security" className="scroll-mt-6 border-t border-line">
-        <div className="mx-auto max-w-6xl px-5 py-20 md:px-8">
-          <h2 className="text-3xl font-semibold tracking-tight">What Ferry protects, and what it doesn&apos;t</h2>
-          <dl className="mt-10 grid gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
-            {FACTS.map(([k, v]) => (
-              <div key={k} className="bg-ink p-5">
-                <dt className="font-mono text-[11px] uppercase tracking-wider text-mute">{k}</dt>
-                <dd className="mt-2 text-[15px]">{v}</dd>
+            <div className="grid content-start gap-3">
+              <div className="rounded-xl border border-line bg-ink p-5">
+                <p className="text-[13px] text-mute">What Asha writes, and Hana reads</p>
+                <p className="mt-2 text-xl">{MESSAGE}</p>
               </div>
-            ))}
-          </dl>
-          <div className="mt-10 grid gap-6 text-[15px] leading-relaxed text-mute md:grid-cols-2">
-            <p>
-              <span className="text-paper">Protected:</span> the content of private messages, from relays and anyone listening to the radio.
-              Forged or altered packets are rejected. Compare the safety number with a friend once, in person, to rule out an impostor.
-            </p>
-            <p>
-              <span className="text-paper">Not hidden:</span> that you are using Ferry, roughly who is nearby, and which short IDs talk to
-              which. Public room messages are signed, not encrypted. Version 1 uses static keys, so it has no forward secrecy yet; a Noise
-              handshake is next on the roadmap.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <section id="download" className="scroll-mt-6 border-t border-line">
-        <div className="mx-auto grid max-w-6xl gap-10 px-5 py-20 md:grid-cols-2 md:px-8">
-          <div>
-            <p className="font-mono text-[12px] uppercase tracking-[0.25em] text-signal">Development build</p>
-            <h2 className="mt-4 text-3xl font-semibold tracking-tight">Get Ferry for Android</h2>
-            <p className="mt-4 leading-relaxed text-mute">
-              Ferry isn&apos;t on Google Play. Download the app straight from here; it&apos;s an early build, so expect rough edges.
-              You need two phones with Ferry to chat. iPhone support is on the way; QR file transfer is already built.
-            </p>
-            <div className="mt-8 flex flex-wrap gap-3">
-              <a href={APK} className="rounded-md bg-signal px-5 py-3 text-sm font-semibold text-ink hover:brightness-110">
-                Download APK · v0.1.0 · 97 MB
-              </a>
-              <a href={REPO} className="rounded-md border border-line px-5 py-3 text-sm font-semibold hover:border-signal">
-                Source on GitHub
-              </a>
+              <div className="rounded-xl border border-line bg-ink p-5">
+                <p className="text-[13px] text-mute">What every phone in between sees</p>
+                <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 font-mono text-[13px] leading-relaxed">
+                  <dt className="text-mute">from</dt>
+                  <dd>{packet.from}</dd>
+                  <dt className="text-mute">to</dt>
+                  <dd>{packet.to}</dd>
+                  <dt className="text-mute">body</dt>
+                  <dd className="break-all text-amber">{packet.payload}</dd>
+                </dl>
+                <p className="mt-4 text-[13px] text-mute">A real {packet.bytes}-byte Ferry packet, sealed with throwaway keys when this page was built.</p>
+              </div>
             </div>
           </div>
-          <div className="rounded-xl border border-line bg-panel/80 p-6">
-            <ol className="space-y-4 text-[15px] leading-relaxed text-mute">
-              <li><span className="mr-2 font-mono text-signal">1</span>Open this page on your Android phone (8.0 or newer) and tap Download APK.</li>
-              <li><span className="mr-2 font-mono text-signal">2</span>Open the file. If Android asks, allow your browser to install unknown apps.</li>
-              <li><span className="mr-2 font-mono text-signal">3</span>Pick a name, allow Nearby devices, and you&apos;re on the mesh.</li>
-            </ol>
-            <p className="mt-6 break-all font-mono text-[11px] leading-relaxed text-mute">SHA-256 {APK_SHA256}</p>
+        </section>
+
+        <section id="qr" className="scroll-mt-6 border-t border-line">
+          <div className={`grid items-center gap-12 py-20 lg:grid-cols-[5fr_7fr] ${wrap}`}>
+            <div>
+              <h2 className={h2}>Send a file with just a screen and a camera</h2>
+              <p className="mt-5 leading-relaxed text-mute">
+                One phone plays a stream of QR codes and the other watches. Each code mixes several pieces of the file, so the receiver can
+                rebuild it from almost any frames it catches. A blurry one never means starting over.
+              </p>
+              <p className="mt-4 leading-relaxed text-mute">
+                No Wi-Fi, no pairing, no cable. It works in airplane mode, for files up to 256 KB.
+              </p>
+            </div>
+            <QrDemo />
           </div>
-        </div>
-      </section>
+        </section>
+
+        <section id="security" className="scroll-mt-6 border-t border-line bg-panel/50">
+          <div className={`py-20 ${wrap}`}>
+            <h2 className={h2}>What Ferry protects, and what it doesn&rsquo;t</h2>
+            <div className="mt-8 grid gap-8 leading-relaxed md:grid-cols-2">
+              <div className="border-t-2 border-signal pt-5">
+                <h3 className="text-lg font-semibold">Protected</h3>
+                <p className="mt-2 text-mute">
+                  The content of private messages, from relays and anyone listening to the radio. Forged or altered packets are rejected.
+                  Compare safety numbers with a friend in person to rule out an impostor.
+                </p>
+              </div>
+              <div className="border-t-2 border-amber pt-5">
+                <h3 className="text-lg font-semibold">Not hidden</h3>
+                <p className="mt-2 text-mute">
+                  That you use Ferry, roughly who is nearby, and which short IDs talk to each other. Public room messages are signed, not
+                  encrypted. There is no forward secrecy yet: someone who steals your keys could read private messages they recorded earlier.
+                </p>
+              </div>
+            </div>
+            <dl className="mt-12 grid gap-x-8 sm:grid-cols-2 lg:grid-cols-3">
+              {FACTS.map(([k, v]) => (
+                <div key={k} className="border-t border-line py-4">
+                  <dt className="text-[13px] text-mute">{k}</dt>
+                  <dd className="mt-1 text-[15px]">{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </section>
+
+        <section id="download" className="scroll-mt-6 border-t border-line">
+          <div className={`grid gap-12 py-20 lg:grid-cols-[5fr_7fr] ${wrap}`}>
+            <div>
+              <h2 className={h2}>Get Ferry for Android</h2>
+              <p className="mt-5 leading-relaxed text-mute">
+                This is an early test build, not on Google Play. Bluetooth chat needs two phones and is still being tested across Android
+                versions, so it may not connect on every phone. There is no iPhone app yet.
+              </p>
+              <div className="mt-7 flex flex-wrap gap-3">
+                <a href={RELEASE.apk} className={primary}>Download APK ({RELEASE.version}, {RELEASE.size})</a>
+                <a href={REPO} className={secondary}>Source on GitHub</a>
+              </div>
+            </div>
+            <div className="rounded-xl border border-line bg-panel/80 p-6">
+              <ol className="list-decimal space-y-3 pl-5 leading-relaxed text-mute marker:text-signal">
+                <li className="pl-2">Open this page on an Android phone (8.0 or newer) and tap Download APK.</li>
+                <li className="pl-2">Open the file. If Android asks, allow your browser to install unknown apps.</li>
+                <li className="pl-2">Pick a name and allow the Bluetooth permission.</li>
+              </ol>
+              <div className="mt-6 border-t border-line pt-5">
+                <p className="text-[13px] text-mute">SHA-256 of the {RELEASE.version} file</p>
+                <p className="mt-1 break-all font-mono text-[13px] leading-relaxed">{RELEASE.sha256}</p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
 
       <footer className="border-t border-line">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-8 font-mono text-[12px] text-mute md:px-8">
-          <span>Ferry · built by Dhruv Agrawat</span>
-          <span className="flex gap-5">
-            <a href={REPO} className="hover:text-paper">GitHub</a>
-            <a href="https://www.dhruvagrawat.com" className="hover:text-paper">dhruvagrawat.com</a>
+        <div className={`flex flex-wrap items-center justify-between gap-x-6 py-6 text-sm text-mute ${wrap}`}>
+          <span>Ferry, built by Dhruv Agrawat</span>
+          <span className="flex gap-6">
+            <a href={REPO} className={navLink}>GitHub</a>
+            <a href="https://www.dhruvagrawat.com" className={navLink}>dhruvagrawat.com</a>
           </span>
         </div>
       </footer>
-    </main>
+    </>
   );
 }
